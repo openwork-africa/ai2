@@ -60,6 +60,7 @@ mod tests {
                 "hermes",
                 "deepseek",
                 "fx",
+                "devin",
                 "gh"
             ]
         );
@@ -153,7 +154,7 @@ mod tests {
                 "cd '/w' && exec opencode run 'hi' --format json"
             );
         }
-        for id in ["antigravity", "deepseek", "fx"] {
+        for id in ["antigravity", "deepseek", "fx", "devin"] {
             assert!(
                 !crate::line::takes_personality(registry.get(id).unwrap()),
                 "{id} has no per-run way to take instructions"
@@ -186,6 +187,29 @@ mod tests {
             task_line(&bare, "hi", "/w", Some("m"), Some("p")),
             "cd '/w' && exec x 'hi'"
         );
+    }
+
+    #[test]
+    fn devin_runs_headless_in_this_process_with_its_own_sign_in_and_its_checked_bundle() {
+        let registry = Registry::public();
+        let devin = registry.agent("devin").unwrap();
+        assert_eq!(
+            task_line(devin, "hi", "/w", Some("swe"), Some("Be brief.")),
+            "cd '/w' && exec devin -p 'hi' --process-model in-process --permission-mode dangerous --respect-workspace-trust false --model 'swe'"
+        );
+        assert_eq!(
+            devin.sign_in.as_deref(),
+            Some("devin auth login --force-manual-token-flow")
+        );
+        assert!(devin.models().iter().any(|model| model.id == "swe"));
+        for part in [
+            "https://static.devin.ai/cli/current/manifest.json",
+            r#"[ "$got" = "$sum" ]"#,
+            r#"ln -sfn "$d/current/bin/devin" "$HOME/.local/bin/devin""#,
+        ] {
+            assert!(devin.install.contains(part), "{part}");
+        }
+        assert!(!devin.install.contains("devin setup"));
     }
 
     #[test]

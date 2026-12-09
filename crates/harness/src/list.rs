@@ -95,6 +95,32 @@ fn claude_token_env() -> String {
     )
 }
 
+/// Devin CLI as its own installer puts it (cli.devin.ai/install.sh): the bundle the manifest names for this machine,
+/// checked against the manifest's SHA-256, in ~/.local/share/devin/cli/_versions/<version>, with ~/.local/bin/devin
+/// linked to it. Its installer's last step, the interactive `devin setup`, is left out: signing in is its own step.
+pub fn devin_install() -> String {
+    [
+        "set -e",
+        r#"case $(uname -s) in Darwin) os=apple-darwin;; *) os=unknown-linux;; esac"#,
+        r#"case $(uname -m) in x86_64|amd64) a=x86_64;; aarch64|arm64) a=aarch64;; *) echo "No Devin CLI build for $(uname -m)"; exit 1;; esac"#,
+        r#"t=$(mktemp -d); trap 'rm -rf "$t"' EXIT"#,
+        r#"m=$(curl -fsSL https://static.devin.ai/cli/current/manifest.json)"#,
+        r#"v=$(printf '%s' "$m" | grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"#,
+        r#"p=$(printf '%s' "$m" | grep -o "\"$a-$os\"[[:space:]]*:[[:space:]]*{[^}]*}")"#,
+        r#"url=$(printf '%s' "$p" | grep -o '"url"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"#,
+        r#"sum=$(printf '%s' "$p" | grep -o '"sha256"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"#,
+        r#"[ -n "$v" ] && [ -n "$url" ] && [ -n "$sum" ] || { echo "The Devin CLI manifest names no build for $a-$os."; exit 1; }"#,
+        r#"curl -fsSL "$url" -o "$t/devin.tar.gz""#,
+        r#"if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$t/devin.tar.gz" | cut -d' ' -f1); else got=$(shasum -a 256 "$t/devin.tar.gz" | cut -d' ' -f1); fi"#,
+        r#"[ "$got" = "$sum" ] || { echo "The Devin CLI download is not the one its manifest names."; exit 1; }"#,
+        r#"d="${XDG_DATA_HOME:-$HOME/.local/share}/devin/cli/_versions"; mkdir -p "$d/_$v.tmp" "$HOME/.local/bin""#,
+        r#"tar -xzf "$t/devin.tar.gz" -C "$d/_$v.tmp" && rm -rf "$d/$v" && mv "$d/_$v.tmp" "$d/$v" && echo curl-bash > "$d/$v/distribution""#,
+        r#"ln -sfn "$v" "$d/current" && ln -sfn "$d/current/bin/devin" "$HOME/.local/bin/devin""#,
+        "devin version",
+    ]
+    .join("\n")
+}
+
 fn gh_install() -> String {
     [
         "set -e",
@@ -380,6 +406,32 @@ fn every() -> Vec<Setup> {
             ),
             "fx login vercel --api-key",
             "Paste a Vercel AI Gateway API key when asked.",
+        ),
+        signs_in(
+            agent(
+                "devin",
+                "Devin",
+                "devin",
+                devin_install(),
+                vec![
+                    ModelChoice::new("swe", "SWE"),
+                    ModelChoice::new("opus", "Claude Opus"),
+                    ModelChoice::new("sonnet", "Claude Sonnet"),
+                    ModelChoice::new("codex", "GPT Codex"),
+                    ModelChoice::new("gemini", "Gemini"),
+                ],
+                // No personality: Devin CLI has no flag for instructions, only rules files (AGENTS.md, .devin/rules/,
+                // ~/.config/devin/AGENTS.md) in the person's folder or home, which would stay for the next run and meet
+                // their own. The caller puts the instructions at the head of the prompt instead. It prints plain text: it
+                // has no JSON output. It runs in this process (no background daemon), every tool allowed, in a folder it
+                // was never asked to trust (print mode cannot ask).
+                headless(
+                    "devin -p",
+                    "--process-model in-process --permission-mode dangerous --respect-workspace-trust false",
+                ),
+            ),
+            "devin auth login --force-manual-token-flow",
+            "Open the sign-in page, sign in with your Devin account, then paste the code it shows you below.",
         ),
         logo(
             Setup {
