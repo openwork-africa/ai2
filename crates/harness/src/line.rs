@@ -18,7 +18,8 @@ pub fn takes_personality(setup: &Setup) -> bool {
 }
 
 /// `words` as a TOML basic string, quotes included: what a `-c key=value` override parses as a string. Backslash, the double
-/// quote and every control character (and DEL) are escaped; everything else, unicode too, is kept as it is.
+/// quote and every control character (and DEL) are escaped; everything else, unicode too, is kept as it is. Each escape is
+/// JSON's too, so the same text is a JSON string, as Muse reads its `-c` values.
 pub fn toml_string(words: &str) -> String {
     let mut out = String::with_capacity(words.len() + 2);
     out.push('"');
@@ -48,17 +49,51 @@ pub fn task_line(
     model: Option<&str>,
     personality: Option<&str>,
 ) -> String {
-    let start = format!("cd {} && exec ", sh_quote(folder));
+    task_line_on(
+        cfg!(target_os = "linux"),
+        setup,
+        prompt,
+        folder,
+        model,
+        personality,
+    )
+}
+
+/// `task_line` as it is on Linux (`linux`) or elsewhere: only Linux reads an `EnvFile` personality from the held file.
+pub fn task_line_on(
+    linux: bool,
+    setup: &Setup,
+    prompt: &str,
+    folder: &str,
+    model: Option<&str>,
+    personality: Option<&str>,
+) -> String {
+    let start = format!("cd {} && ", sh_quote(folder));
     let Some(headless) = setup.headless() else {
-        return format!("{start}{}", run_line(setup, prompt));
+        return format!("{start}exec {}", run_line(setup, prompt));
     };
     let given = personality.filter(|words| !words.is_empty() && takes_personality(setup));
+    let held = match (given, &headless.personality) {
+        (Some(words), Some(Personality::EnvFile { name, value })) => Some((words, name, value)),
+        _ => None,
+    };
+    let (prompt, held) = match held {
+        Some((words, _, _)) if !linux => (format!("{words}\n\n{prompt}"), None),
+        held => (prompt.to_string(), held),
+    };
+    let hold = held.map_or(String::new(), |(words, _, _)| {
+        format!(
+            r#"f=$(mktemp) && printf '%s' {} > "$f" && exec 3< "$f" && rm -f "$f" && "#,
+            sh_quote(words)
+        )
+    });
     let env = [
         headless.env.clone(),
         given.and_then(|words| match &headless.personality {
             Some(Personality::Env(name)) => Some(format!("{name}={}", sh_quote(words))),
             _ => None,
         }),
+        held.map(|(_, name, value)| format!("{name}={}", sh_quote(value))),
     ]
     .into_iter()
     .flatten()
@@ -84,8 +119,8 @@ pub fn task_line(
         format!("env {env} ")
     };
     format!(
-        "{start}{env}{} {}{named}{flag}",
-        run_line(setup, prompt),
+        "{start}{hold}exec {env}{} {}{named}{flag}",
+        run_line(setup, &prompt),
         headless.flags
     )
 }

@@ -10,11 +10,21 @@ pub enum Personality {
     /// ` <name> '<words>'`: a flag of the harness (`--append-system-prompt`, `--system`).
     Flag(String),
     /// ` -c '<key>="<words as a TOML string>"'`: a config override, as Codex (`developer_instructions`) and Muse
-    /// (`run.developer_prompt`) take them. The words are escaped as a TOML basic string (see `line::toml_string`).
+    /// (`run.developer_prompt`) take them. The words are escaped as a TOML basic string, which is also a JSON string (see
+    /// `line::toml_string`): Codex reads the value as TOML, Muse as JSON.
     Config(String),
     /// `NAME='<words>'` in the harness's environment (Hermes).
     Env(String),
+    /// `NAME='<value>'` in the harness's environment, `value` naming a file that holds the words as `/dev/fd/3`: opencode's
+    /// inline config with `instructions`, which adds files after its own system prompt and the person's rules. The file is
+    /// a temporary one, removed as soon as descriptor 3 holds it open, so nothing is left behind even when the run is
+    /// killed; Linux opens `/dev/fd/3` afresh each time the harness reads it. Elsewhere a second read would start where the
+    /// first ended, so there the words go at the head of the request instead (see `line::task_line`).
+    EnvFile { name: String, value: String },
 }
+
+/// What an `EnvFile` value says where the file goes.
+pub const HELD_FILE: &str = "/dev/fd/3";
 
 #[derive(Clone, Debug, Default)]
 pub struct Headless {

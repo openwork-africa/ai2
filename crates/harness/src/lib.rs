@@ -8,7 +8,7 @@ pub mod skill;
 pub mod state;
 pub mod terminal;
 
-pub use line::{run_line, sh_quote, task_line};
+pub use line::{run_line, sh_quote, task_line, task_line_on};
 pub use setup::{Agent, Headless, Installed, ModelChoice, Personality, Registry, Setup};
 
 #[cfg(test)]
@@ -137,15 +137,23 @@ mod tests {
             line("codex", None, None),
             "cd '/w' && exec codex exec 'hi' --json --dangerously-bypass-approvals-and-sandbox"
         );
+        let opencode = registry.get("opencode").unwrap();
         assert_eq!(
-            line("opencode", None, Some("Be brief.")),
-            "cd '/w' && exec opencode run 'hi' --format json"
+            task_line_on(true, opencode, "hi", "/w", None, Some("Be brief.")),
+            r#"cd '/w' && f=$(mktemp) && printf '%s' 'Be brief.' > "$f" && exec 3< "$f" && rm -f "$f" && exec env OPENCODE_CONFIG_CONTENT='{"instructions":["/dev/fd/3"]}' opencode run 'hi' --format json"#
         );
         assert_eq!(
-            line("opencode", None, None),
-            "cd '/w' && exec opencode run 'hi' --format json"
+            task_line_on(false, opencode, "hi", "/w", None, Some("Be brief.")),
+            "cd '/w' && exec opencode run 'Be brief.\n\nhi' --format json",
+            "elsewhere the file could be read once only: the words go before the request"
         );
-        for id in ["antigravity", "deepseek", "opencode"] {
+        for linux in [true, false] {
+            assert_eq!(
+                task_line_on(linux, opencode, "hi", "/w", None, None),
+                "cd '/w' && exec opencode run 'hi' --format json"
+            );
+        }
+        for id in ["antigravity", "deepseek", "fx"] {
             assert!(
                 !crate::line::takes_personality(registry.get(id).unwrap()),
                 "{id} has no per-run way to take instructions"
@@ -250,6 +258,67 @@ mod tests {
         let json_like: String =
             serde_json::from_str(value).expect("TOML and JSON read this string alike");
         assert_eq!(json_like, words);
+        // A flag: one argument, the words exactly.
+        let flagged = printing(Some(Personality::Flag("--system".into())), "--json");
+        assert_eq!(flagged.split("\n--\n").nth(3), Some(words));
+    }
+
+    #[test]
+    fn instructions_held_in_a_file_reach_the_harness_exactly_and_leave_nothing_behind() {
+        use std::process::Command;
+        let words = "He said \"hi\" and it's fine.\nLine two \\ back\\slash $HOME `x` $(y) 🙂";
+        let folder = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let reading = Setup {
+            id: "r".into(),
+            command: "sh".into(),
+            agent: Some(Agent {
+                headless: Some(Headless {
+                    run: r#"sh -c 'printf "%s\n" "$CONFIG"; cat /dev/fd/3 && printf "\n--\n" && cat /dev/fd/3; printf "\n%s" "$1"' reader"#.into(),
+                    flags: "--json".into(),
+                    personality: Some(Personality::EnvFile {
+                        name: "CONFIG".into(),
+                        value: format!(r#"{{"instructions":["{}"]}}"#, setup::HELD_FILE),
+                    }),
+                    ..Headless::default()
+                }),
+                ..Agent::default()
+            }),
+            ..Setup::default()
+        };
+        let line = task_line_on(
+            true,
+            &reading,
+            "the request",
+            folder.path().to_str().unwrap(),
+            None,
+            Some(words),
+        );
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(line)
+            .env("TMPDIR", temp.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let out = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            out,
+            format!("{{\"instructions\":[\"/dev/fd/3\"]}}\n{words}\n--\n{words}\nthe request"),
+            "read twice, the same words; the request is its own"
+        );
+        assert_eq!(
+            std::fs::read_dir(temp.path()).unwrap().count(),
+            0,
+            "the file is gone"
+        );
     }
 
     #[test]

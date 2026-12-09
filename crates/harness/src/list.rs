@@ -1,4 +1,4 @@
-use crate::setup::{Agent, Headless, ModelChoice, Personality, Setup};
+use crate::setup::{Agent, Headless, ModelChoice, Personality, Setup, HELD_FILE};
 
 pub fn npm_global(package: &str, command: &str) -> String {
     format!(
@@ -126,6 +126,15 @@ pub fn flag(name: &str) -> Option<Personality> {
 /// The instructions as a `-c key="..."` config override (Codex's `developer_instructions`, Muse's `run.developer_prompt`).
 pub fn config(key: &str) -> Option<Personality> {
     Some(Personality::Config(key.into()))
+}
+
+/// opencode's inline config (`OPENCODE_CONFIG_CONTENT`) naming the instructions file. opencode merges it over the person's
+/// own config, joins its `instructions` to theirs, and adds every file after its own system prompt.
+fn opencode_instructions() -> Option<Personality> {
+    Some(Personality::EnvFile {
+        name: "OPENCODE_CONFIG_CONTENT".into(),
+        value: format!(r#"{{"instructions":["{HELD_FILE}"]}}"#),
+    })
 }
 
 fn some(text: &str) -> Option<String> {
@@ -266,10 +275,12 @@ fn every() -> Vec<Setup> {
                     "opencode",
                     "curl -fsSL https://opencode.ai/install | bash".into(),
                     vec![],
-                    // No per-run personality: its `build` agent's `prompt` REPLACES opencode's own system prompt (its tool-use
-                    // guidance), and its additive `instructions` are files, which would sit in the person's folder. The words
-                    // go before the request instead.
-                    headless("opencode run", "--format json"),
+                    // Its additive `instructions`, as a file outside the person's folder (see `Personality::EnvFile`). An
+                    // agent's `prompt` is not used: it REPLACES opencode's own system prompt, its tool-use guidance.
+                    Headless {
+                        personality: opencode_instructions(),
+                        ..headless("opencode run", "--format json")
+                    },
                 ),
                 "opencode auth login --provider opencode",
                 "Open the page, create an API key, then paste it below.",
@@ -285,9 +296,10 @@ fn every() -> Vec<Setup> {
                     "agy",
                     "curl -fsSL https://antigravity.google/cli/install.sh | bash".into(),
                     vec![],
-                    // No personality: agy has no per-run flag for instructions, and its only way in is a rules file (AGENTS.md,
-                    // GEMINI.md, .agents/rules/) in the person's folder, which would stay for the next run and meet their own.
-                    // The caller puts the instructions at the head of the prompt instead (`takes_personality`).
+                    // No personality: agy has no per-run flag for instructions (its session `--settings` name none), and its
+                    // only ways in are rules and agent files (AGENTS.md, GEMINI.md, .agents/rules/, .agents/agents/) in the
+                    // person's folder, which would stay for the next run and meet their own. The caller puts the instructions
+                    // at the head of the prompt instead (`takes_personality`).
                     headless("agy -p", "--output-format stream-json --dangerously-skip-permissions --print-timeout 0s"),
                 ),
                 "agy -p 'Reply with the words: signed in.' --output-format text",
@@ -307,6 +319,8 @@ fn every() -> Vec<Setup> {
                         ModelChoice::new("muse-spark-1.3", "Muse Spark 1.3"),
                         ModelChoice::new("muse-spark-1.3-contributor", "Muse Spark 1.3 Contributor"),
                     ],
+                    // `run.developer_prompt` is a developer message beside Muse's own base instructions (`run.system_prompt`,
+                    // which would replace them, is not used). Muse refuses a run with an unknown `-c` key.
                     Headless {
                         personality: config("run.developer_prompt"),
                         ..headless("muse exec", "--json --yolo --disable-request-user-input")
@@ -324,6 +338,7 @@ fn every() -> Vec<Setup> {
                 "hermes",
                 "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive --skip-computer-use".into(),
                 vec![],
+                // Added to Hermes's own system prompt at each API call, and never kept in its sessions.
                 Headless {
                     personality: Some(Personality::Env("HERMES_EPHEMERAL_SYSTEM_PROMPT".into())),
                     ..headless("hermes chat -q", "--format stream-json --yolo")
@@ -359,10 +374,9 @@ fn every() -> Vec<Setup> {
                 "fx",
                 "curl -fsSL https://fx.sh/setup.sh | bash".into(),
                 vec![],
-                Headless {
-                    personality: flag("--system"),
-                    ..headless("fx ask", "--json --full-access --no-save")
-                },
+                // No personality: its only flag, `--system`, REPLACES fx's own system prompt, and its other way in is an
+                // AGENTS.md in the person's folder or home. The caller puts the instructions at the head of the prompt instead.
+                headless("fx ask", "--json --full-access --no-save"),
             ),
             "fx login vercel --api-key",
             "Paste a Vercel AI Gateway API key when asked.",
