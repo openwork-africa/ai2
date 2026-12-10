@@ -8,7 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::job::{self, Ended, Event};
-use crate::line::{takes_personality, task_line};
+use crate::line::{takes_personality, task_line_for};
+use crate::setup::Who;
 use crate::setup::{ModelChoice, Registry, Setup};
 use crate::state::{is_connected, on_path, workspace_path, State, States};
 
@@ -40,6 +41,14 @@ pub enum HarnessCommand {
         prompt: String,
         #[arg(long)]
         folder: Option<String>,
+        /// The agent answering, for a harness that keeps its own history.
+        #[arg(long)]
+        operator: Option<String>,
+        /// The room (person) it answers, for a harness that keeps its own history.
+        #[arg(long)]
+        room: Option<String>,
+        #[arg(long)]
+        time_zone: Option<String>,
     },
 }
 
@@ -270,6 +279,18 @@ impl Context {
         model: Option<&str>,
         personality: Option<&str>,
     ) -> Result<CommandLine> {
+        self.command_line_for(id, prompt, folder, model, personality, &Who::default())
+    }
+
+    pub fn command_line_for(
+        &self,
+        id: &str,
+        prompt: &str,
+        folder: Option<String>,
+        model: Option<&str>,
+        personality: Option<&str>,
+        who: &Who,
+    ) -> Result<CommandLine> {
         let setup = self
             .registry
             .agent(id)
@@ -280,7 +301,7 @@ impl Context {
         };
         Ok(CommandLine {
             id: setup.id.clone(),
-            line: task_line(setup, prompt, &folder, model, personality),
+            line: task_line_for(setup, prompt, &folder, model, personality, who),
         })
     }
 
@@ -310,13 +331,22 @@ impl Context {
                 personality,
                 prompt,
                 folder,
+                operator,
+                room,
+                time_zone,
             } => {
-                print(&self.command_line(
+                let who = Who {
+                    agent: operator,
+                    person: room,
+                    time_zone,
+                };
+                print(&self.command_line_for(
                     &id,
                     &prompt,
                     folder,
                     model.as_deref(),
                     personality.as_deref(),
+                    &who,
                 )?);
                 Ok(true)
             }
