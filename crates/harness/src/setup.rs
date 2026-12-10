@@ -26,6 +26,24 @@ pub enum Personality {
 /// What an `EnvFile` value says where the file goes.
 pub const HELD_FILE: &str = "/dev/fd/3";
 
+/// The flags a harness with its own memory takes to keep one agent's history with one person apart from every other's
+/// (dm: `--agent`, `--person`, `--time-zone`).
+#[derive(Clone, Debug)]
+pub struct WhoFlags {
+    pub agent: String,
+    pub person: String,
+    pub time_zone: String,
+}
+
+/// Who a run is for: the agent answering, the person (room) it answers, and the person's time zone. Each is named only when
+/// known; a harness without `WhoFlags` ignores them.
+#[derive(Clone, Debug, Default)]
+pub struct Who {
+    pub agent: Option<String>,
+    pub person: Option<String>,
+    pub time_zone: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Headless {
     pub run: String,
@@ -34,6 +52,7 @@ pub struct Headless {
     pub personality: Option<Personality>,
     pub no_model: bool,
     pub add_dir: Option<String>,
+    pub who: Option<WhoFlags>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

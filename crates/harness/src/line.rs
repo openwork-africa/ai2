@@ -1,4 +1,4 @@
-use crate::setup::{Personality, Setup};
+use crate::setup::{Personality, Setup, Who};
 
 pub fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r#"'"'"'"#))
@@ -59,6 +59,26 @@ pub fn task_line(
     )
 }
 
+/// `task_line` for `who`: a harness that keeps its own history is told which agent and person (room) it answers.
+pub fn task_line_for(
+    setup: &Setup,
+    prompt: &str,
+    folder: &str,
+    model: Option<&str>,
+    personality: Option<&str>,
+    who: &Who,
+) -> String {
+    task_line_as(
+        cfg!(target_os = "linux"),
+        setup,
+        prompt,
+        folder,
+        model,
+        personality,
+        who,
+    )
+}
+
 /// `task_line` as it is on Linux (`linux`) or elsewhere: only Linux reads an `EnvFile` personality from the held file.
 pub fn task_line_on(
     linux: bool,
@@ -67,6 +87,26 @@ pub fn task_line_on(
     folder: &str,
     model: Option<&str>,
     personality: Option<&str>,
+) -> String {
+    task_line_as(
+        linux,
+        setup,
+        prompt,
+        folder,
+        model,
+        personality,
+        &Who::default(),
+    )
+}
+
+pub fn task_line_as(
+    linux: bool,
+    setup: &Setup,
+    prompt: &str,
+    folder: &str,
+    model: Option<&str>,
+    personality: Option<&str>,
+    who: &Who,
 ) -> String {
     let start = format!("cd {} && ", sh_quote(folder));
     let Some(headless) = setup.headless() else {
@@ -113,13 +153,28 @@ pub fn task_line_on(
         }
         _ => String::new(),
     };
+    let named_who = headless.who.as_ref().map_or(String::new(), |flags| {
+        [
+            (&flags.agent, &who.agent),
+            (&flags.person, &who.person),
+            (&flags.time_zone, &who.time_zone),
+        ]
+        .into_iter()
+        .filter_map(|(flag, value)| {
+            value
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .map(|value| format!(" {flag} {}", sh_quote(value)))
+        })
+        .collect()
+    });
     let env = if env.is_empty() {
         env
     } else {
         format!("env {env} ")
     };
     format!(
-        "{start}{hold}exec {env}{} {}{named}{flag}",
+        "{start}{hold}exec {env}{} {}{named}{flag}{named_who}",
         run_line(setup, &prompt),
         headless.flags
     )

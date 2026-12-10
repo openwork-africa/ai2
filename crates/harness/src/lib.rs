@@ -8,8 +8,10 @@ pub mod skill;
 pub mod state;
 pub mod terminal;
 
-pub use line::{run_line, sh_quote, task_line, task_line_on};
-pub use setup::{Agent, Headless, Installed, ModelChoice, Personality, Registry, Setup};
+pub use line::{run_line, sh_quote, task_line, task_line_as, task_line_for, task_line_on};
+pub use setup::{
+    Agent, Headless, Installed, ModelChoice, Personality, Registry, Setup, Who, WhoFlags,
+};
 
 #[cfg(test)]
 mod tests {
@@ -186,6 +188,54 @@ mod tests {
         assert_eq!(
             task_line(&bare, "hi", "/w", Some("m"), Some("p")),
             "cd '/w' && exec x 'hi'"
+        );
+    }
+
+    #[test]
+    fn a_harness_with_its_own_memory_is_told_who_it_answers_and_the_values_are_quoted() {
+        let who = |agent: &str, person: &str, zone: Option<&str>| Who {
+            agent: Some(agent.into()),
+            person: Some(person.into()),
+            time_zone: zone.map(String::from),
+        };
+        let setup = Setup {
+            id: "x".into(),
+            command: "x".into(),
+            agent: Some(Agent {
+                headless: Some(Headless {
+                    run: "x -p".into(),
+                    flags: "--json".into(),
+                    who: Some(WhoFlags {
+                        agent: "--agent".into(),
+                        person: "--person".into(),
+                        time_zone: "--time-zone".into(),
+                    }),
+                    ..Headless::default()
+                }),
+                ..Agent::default()
+            }),
+            ..Setup::default()
+        };
+        let line = |who: &Who| task_line_for(&setup, "hi", "/w", None, None, who);
+        assert_eq!(
+            line(&who("op-1", "room-1", Some("Africa/Johannesburg"))),
+            "cd '/w' && exec x -p 'hi' --json --agent 'op-1' --person 'room-1' --time-zone 'Africa/Johannesburg'"
+        );
+        assert_ne!(
+            line(&who("op-1", "room-1", None)),
+            line(&who("op-2", "room-1", None))
+        );
+        assert_eq!(
+            line(&who("a'b", "c d", None)),
+            r#"cd '/w' && exec x -p 'hi' --json --agent 'a'"'"'b' --person 'c d'"#
+        );
+        assert_eq!(line(&Who::default()), "cd '/w' && exec x -p 'hi' --json");
+        let registry = Registry::public();
+        let pi = registry.get("pi").unwrap();
+        assert_eq!(
+            task_line_for(pi, "hi", "/w", None, None, &who("a", "b", None)),
+            task_line(pi, "hi", "/w", None, None),
+            "a harness without who flags ignores them"
         );
     }
 
